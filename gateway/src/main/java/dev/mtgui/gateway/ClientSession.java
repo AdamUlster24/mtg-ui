@@ -54,6 +54,7 @@ final class ClientSession implements MageClient {
 
     private static final Logger logger = Logger.getLogger(ClientSession.class);
     private static final MageVersion VERSION = new MageVersion(MageClient.class);
+    private static final Map<UUID, BotPod> PODS = new java.util.concurrent.ConcurrentHashMap<>();
     private static final int CHAT_HISTORY = 400;
 
     final String token = UUID.randomUUID().toString();
@@ -119,6 +120,7 @@ final class ClientSession implements MageClient {
 
     void close() {
         LIVE.remove(this);
+        PODS.values().removeIf(p -> p.hostToken.equals(token));
         commands.shutdownNow();
         try {
             session.connectStop(false, false);
@@ -227,17 +229,11 @@ final class ClientSession implements MageClient {
                 return createTable(msg);
             case "joinTable":
                 return joinTable(msg);
+            case "submitBotDeck":
+            case "approveBotDeck":
             case "leaveTable":
-                session.leaveTable(session.getMainRoomId(), uuid(msg, "tableId"));
-                synchronized (this) {
-                    currentTable = null;
-                }
-                return null;
             case "startMatch":
-                if (!session.startMatch(session.getMainRoomId(), uuid(msg, "tableId"))) {
-                    throw new GatewayException("Can't start the match" + lastError());
-                }
-                return null;
+                return tableCommand(cmd, msg);
             case "quitMatch": {
                 // gives up the whole match, not just the current game
                 JsonObject game;
@@ -275,6 +271,7 @@ final class ClientSession implements MageClient {
                 return null;
             case "leaveGame":
                 synchronized (this) {
+                    currentTable = null;
                     currentGame = null;
                     lastGameEvent = null;
                     chatHistory.clear();
@@ -361,11 +358,25 @@ final class ClientSession implements MageClient {
 
     private JsonElement tables() throws Exception {
         JsonArray list = new JsonArray();
-        Collection<TableView> tables = session.getTables(session.getMainRoomId());
+        UUID roomId = session.getMainRoomId();
+        UUID joined;
+        synchronized (this) {
+            joined = currentTable == null ? null : uuid(currentTable, "id");
+        }
+        // XMage caches the room listing. A deck review needs the current human seats.
+        Collection<TableView> tables = session.getTables(roomId);
         if (tables != null) {
             for (TableView t : tables) {
-                list.add(ViewMapper.table(t));
+                if (!t.getTableId().equals(joined)) list.add(ViewMapper.table(t));
             }
+        }
+        if (joined != null) {
+            Optional<TableView> table = session.getTable(roomId, joined);
+            JsonObject info = table.map(this::tableInfo).orElse(null);
+            synchronized (this) {
+                currentTable = info;
+            }
+            if (info != null) list.add(info);
         }
         return list;
     }
@@ -397,15 +408,93 @@ final class ClientSession implements MageClient {
         return o;
     }
 
+    private JsonObject tableInfo(TableView table) {
+        JsonObject info = ViewMapper.table(table);
+        BotPod pod = PODS.get(table.getTableId());
+        if (pod != null && humanSeat(table).isPresent()) info.add("botDecks", pod.view(table));
+        return info;
+    }
+
+    private Optional<SeatView> humanSeat(TableView table) {
+        return table.getSeats().stream().filter(s -> s.getPlayerType() == PlayerType.HUMAN
+                && s.getPlayerId() != null && s.getPlayerName().equals(userName)).findFirst();
+    }
+
+    private JsonElement tableCommand(String cmd, JsonObject msg) throws GatewayException {
+        UUID tableId = uuid(msg, "tableId");
+        UUID roomId = session.getMainRoomId();
+        BotPod pod = PODS.get(tableId);
+        if (pod != null) {
+            synchronized (pod) {
+                TableView table = session.getTable(roomId, tableId)
+                        .orElseThrow(() -> new GatewayException("This table has closed."));
+                UUID player = humanSeat(table).orElseThrow(() -> new GatewayException("Join this table first.")).getPlayerId();
+                if (PODS.get(tableId) != pod) throw new GatewayException("This table has already started or closed.");
+                switch (cmd) {
+                    case "leaveTable":
+                        leaveTable(roomId, tableId);
+                        pod.departed(player);
+                        if (pod.hostToken.equals(token)) PODS.remove(tableId, pod);
+                        return null;
+                    case "startMatch":
+                        if (!pod.hostToken.equals(token)) throw new GatewayException("Only the host can start the game.");
+                        pod.requireApprovals(table);
+                        try {
+                            pod.seatBots(session, table);
+                            startMatch(roomId, tableId);
+                        } catch (GatewayException | RuntimeException failure) {
+                            // XMage has no operation to unseat just one AI. Discard a partially filled table.
+                            if (session.removeTable(roomId, tableId)) {
+                                PODS.remove(tableId, pod);
+                                throw new GatewayException(failure.getMessage() + " Table closed. Create a new table to retry.");
+                            }
+                            throw failure;
+                        }
+                        PODS.remove(tableId, pod);
+                        return null;
+                    default:
+                        pod.update(table, player, intOr(msg, "bot", -1), intOr(msg, "revision", -1),
+                                "approveBotDeck".equals(cmd), string(msg, "deck"));
+                        return tableInfo(table);
+                }
+            }
+        }
+        if ("leaveTable".equals(cmd)) leaveTable(roomId, tableId);
+        else if ("startMatch".equals(cmd)) startMatch(roomId, tableId);
+        else throw new GatewayException("This table has no computer decks to review.");
+        return null;
+    }
+
+    private void startMatch(UUID roomId, UUID tableId) throws GatewayException {
+        if (!session.startMatch(roomId, tableId)) throw new GatewayException("Can't start the match" + lastError());
+    }
+
+    private void leaveTable(UUID roomId, UUID tableId) throws GatewayException {
+        if (!session.leaveTable(roomId, tableId)) throw new GatewayException("Can't leave the table" + lastError());
+        synchronized (this) {
+            currentTable = null;
+        }
+    }
+
     private JsonElement createTable(JsonObject msg) throws GatewayException {
         DeckCardLists deck = deck(msg);
         String gameType = orDefault(string(msg, "gameType"), config.defaultGameType);
         String deckType = orDefault(string(msg, "deckType"), config.defaultDeckType);
         String password = orDefault(string(msg, "password"), "");
 
+        boolean withBots = msg.has("withBots") && msg.get("withBots").getAsBoolean();
+        if (withBots) {
+            gameType = "Commander Free For All";
+            deckType = BotPod.FORMAT;
+        }
+
         MatchOptions options = new MatchOptions(orDefault(string(msg, "name"), userName + "'s table"), gameType, false);
         options.getPlayerTypes().add(PlayerType.HUMAN);
         options.getPlayerTypes().add(PlayerType.HUMAN);
+        if (withBots) {
+            options.getPlayerTypes().add(PlayerType.COMPUTER_MAD);
+            options.getPlayerTypes().add(PlayerType.COMPUTER_MAD);
+        }
         options.setDeckType(deckType);
         options.setLimited(false);
         options.setAttackOption(MultiplayerAttackOption.MULTIPLE);
@@ -439,9 +528,16 @@ final class ClientSession implements MageClient {
         if (table == null) {
             throw new GatewayException("Can't create the table" + lastError());
         }
-        if (!session.joinTable(roomId, table.getTableId(), userName, PlayerType.HUMAN, 1, deck, password)) {
+        try {
+            if (!session.joinTable(roomId, table.getTableId(), userName, PlayerType.HUMAN, 1, deck, password)) {
+                throw new GatewayException("Can't join the table (the server shows the reason)" + lastError());
+            }
+            if (withBots) {
+                PODS.put(table.getTableId(), new BotPod(token, password));
+            }
+        } catch (GatewayException | RuntimeException e) {
             session.removeTable(roomId, table.getTableId());
-            throw new GatewayException("Can't join the table (the server shows the reason)" + lastError());
+            throw e;
         }
         return rememberTable(roomId, table.getTableId());
     }
@@ -458,7 +554,7 @@ final class ClientSession implements MageClient {
 
     private JsonElement rememberTable(UUID roomId, UUID tableId) {
         Optional<TableView> table = session.getTable(roomId, tableId);
-        JsonObject o = table.map(ViewMapper::table).orElseGet(JsonObject::new);
+        JsonObject o = table.map(this::tableInfo).orElseGet(JsonObject::new);
         o.addProperty("id", tableId.toString());
         synchronized (this) {
             currentTable = o;
@@ -731,12 +827,14 @@ final class ClientSession implements MageClient {
 
             case CHATMESSAGE: {
                 String said = ((ChatMessage) data).getMessage();
-                if (!config.testMode && said != null && (said.contains(" won the toss") || said.contains(" take the first turn"))) {
-                    // replaced by the opening roll
-                    break;
-                }
                 String json = event(method.name(), objectId, messageId, ViewMapper.chat((ChatMessage) data));
                 synchronized (this) {
+                    // Duel clients replace XMage's opening toss with their shared d20 roll.
+                    if (!config.testMode && currentTable != null && currentTable.has("seats")
+                            && currentTable.getAsJsonArray("seats").size() == 2 && said != null
+                            && (said.contains(" won the toss") || said.contains(" take the first turn"))) {
+                        break;
+                    }
                     if (currentGame != null && objectId != null
                             && objectId.toString().equals(stringOrNull(currentGame, "chatId"))) {
                         chatHistory.addLast(json);

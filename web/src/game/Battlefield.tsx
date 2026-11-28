@@ -112,7 +112,7 @@ function Row({
 export function Battlefield({ player, game, mine }: { player: Player; game: GameView; mine: boolean }) {
   const { attacking, blocking, creatures, lands, others } = layout(player, game)
   // the opponent's cards come out of their hand (mine are already on screen and just move over)
-  const enterFrom = !mine && playedFromHand(player.id) ? '.opp-hand' : null
+  const enterFrom = !mine && playedFromHand(player.id) ? `[data-hand="${player.id}"]` : null
   const front = <Row key="front" enterFrom={enterFrom} className="front" slots={creatures} attacking={attacking} blocking={blocking} />
   const back = (
     <div key="back" className="bf-back">
@@ -120,5 +120,5 @@ export function Battlefield({ player, game, mine }: { player: Player; game: Game
       <Row enterFrom={enterFrom} className="others" slots={others} attacking={attacking} blocking={blocking} />
     </div>
   )
-  return <div className={`battlefield ${mine ? 'mine' : 'theirs'}`}>{mine ? [front, back] : [back, front]}</div>
+  return <div data-seat-id={player.id} className={`battlefield ${mine ? 'mine' : 'theirs'}`}>{mine ? [front, back] : [back, front]}</div>
 }

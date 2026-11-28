@@ -153,7 +153,7 @@ const FEATURES = [
 
 // ------------------------------------------------------------------ what covers what
 
-const OUT_OF_SCOPE = ['sound', 'drafts', 'sealed', 'tournaments', 'more than two players', 'replays', 'spectating', 'deck editor']
+const OUT_OF_SCOPE = ['sound', 'drafts', 'sealed', 'tournaments', 'more than two human seats', 'replays', 'spectating', 'deck editor']
 
 const T = {
   wireGame: 'every field of the game and player views reaches the browser',

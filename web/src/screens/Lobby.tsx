@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { TableInfo } from '../protocol/types'
 import { useStore } from '../store'
+import { BotDeckReview } from './BotDeckReview'
 import { SettingsPanel } from './SettingsPanel'
 
 const DECK_KEY = 'mtgui.deck'
@@ -54,8 +55,9 @@ export function Lobby() {
   const { userName, deckTypes, table, setTable, request, notify, tableOptions, testMode } = useStore()
   const [showSettings, setShowSettings] = useState(false)
   // players always get a standard Commander game; the table options exist for testing only
+  const [withBots, setWithBots] = useState(false)
   const [stored, setChoices] = useState<TableChoices>(loadTable)
-  const choices = testMode ? stored : DEFAULT_TABLE
+  const choices = testMode && !withBots ? stored : DEFAULT_TABLE
   const choose = (change: Partial<TableChoices>) => {
     const next = { ...choices, ...change }
     setChoices(next)
@@ -63,7 +65,7 @@ export function Lobby() {
   }
   const [deck, setDeck] = useState(() => localStorage.getItem(DECK_KEY) ?? '')
   const [storedDeckType, setDeckType] = useState(() => localStorage.getItem(DECK_TYPE_KEY) ?? '')
-  const deckType = testMode ? storedDeckType : ''
+  const deckType = testMode && !withBots ? storedDeckType : ''
   const [check, setCheck] = useState<DeckCheck | null>(null)
   const [tables, setTables] = useState<TableInfo[]>([])
   const [busy, setBusy] = useState(false)
@@ -91,13 +93,14 @@ export function Lobby() {
 
   useEffect(() => {
     const load = () => {
+      const previous = useStore.getState().table
       request<TableInfo[]>('tables')
         .then((list) => {
           setTables(list)
           const current = useStore.getState().table
-          if (current) {
+          if (current && current === previous) {
             const fresh = list.find((t) => t.id === current.id)
-            if (fresh) setTable(fresh)
+            setTable(fresh ?? null)
           }
         })
         .catch(() => {})
@@ -119,9 +122,13 @@ export function Lobby() {
   }
 
   const deckReady = !!check && check.errors.length === 0 && check.mainCount > 0
-  const seated = table?.seats?.filter((s) => s.playerName) ?? []
+  const seats = table?.seats ?? []
+  const botDecks = table?.botDecks
+  const ready = botDecks
+    ? botDecks.every((deck) => deck.author && deck.reviewer) && seats.filter((seat) => seat.playerType === 'Human' && seat.playerId).length === 2
+    : seats.length > 0 && seats.every((seat) => seat.playerId)
   const owner = table?.controllerName?.split(',')[0]?.trim() === userName
-  const openTables = tables.filter((t) => t.id !== table?.id && t.state === 'WAITING')
+  const openTables = tables.filter((t) => t.id !== table?.id && t.state === 'WAITING' && t.seats?.some((s) => s.playerType === 'Human' && !s.playerId))
 
   return (
     <div className="lobby">
@@ -168,15 +175,18 @@ export function Lobby() {
                 {table.gameType} · {table.deckType}
               </p>
               <div className="seats">
-                {[0, 1].map((i) => (
-                  <div key={i} className={`seat ${seated[i] ? 'taken' : ''}`}>
-                    {seated[i]?.playerName ?? 'Waiting for opponent…'}
+                {seats.filter((seat) => !botDecks || seat.playerType === 'Human').map((seat, i) => (
+                  <div key={i} className={`seat ${seat.playerId ? 'taken' : ''}`}>
+                    {seat.playerName || 'Waiting for opponent…'}
                   </div>
                 ))}
               </div>
+              {botDecks?.map((deck, bot) => (
+                <BotDeckReview key={`${table.id}-${bot}`} tableId={table.id} bot={bot} deck={deck} />
+              ))}
               <div className="row">
                 {owner && (
-                  <button className="btn primary big" disabled={busy || seated.length < 2} onClick={() => run(() => request('startMatch', { tableId: table.id }))}>
+                  <button className="btn primary big" disabled={busy || !ready} onClick={() => run(() => request('startMatch', { tableId: table.id }))}>
                     Start game
                   </button>
                 )}
@@ -198,7 +208,15 @@ export function Lobby() {
           ) : (
             <>
               <h2>Play</h2>
-              {testMode && (
+              <label className="field">
+                <span>Table format</span>
+                <select value={withBots ? 'bots' : 'duel'} onChange={(e) => setWithBots(e.target.value === 'bots')}>
+                  <option value="duel">Two-player duel</option>
+                  <option value="bots">Commander · 2 players + 2 bots</option>
+                </select>
+              </label>
+              {withBots && <p className="muted">Either player can submit a Commander list for each computer. The other player reviews and approves it.</p>}
+              {testMode && !withBots && (
                 <>
                   <label className="field">
                     <span>Deck rules</span>
@@ -330,6 +348,7 @@ export function Lobby() {
                         deck,
                         format,
                         deckType,
+                        withBots,
                         gameType,
                         winsNeeded: choices.bestOf === 3 ? 2 : 1,
                         // 40 is the format's own starting life: only send a number when it was changed

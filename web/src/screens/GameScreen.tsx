@@ -64,7 +64,7 @@ function OpponentHand({ count, playerId }: { count: number; playerId: string }) 
     before.current = shown
   }, [shown, playerId])
   return (
-    <div className="opp-hand" title={`${count} cards in hand`} ref={root}>
+    <div className="opp-hand" data-hand={playerId} title={`${count} cards in hand`} ref={root}>
       {Array.from({ length: shown }, (_, i) => (
         <div key={i} className="opp-card" style={{ ['--o' as string]: i - mid }}>
           <div className="card-back mini" />
@@ -74,15 +74,14 @@ function OpponentHand({ count, playerId }: { count: number; playerId: string }) 
   )
 }
 
-function Stack({ cards, opponentId }: { cards: Card[]; opponentId: string }) {
+function Stack({ cards, opponents }: { cards: Card[]; opponents: Player[] }) {
   if (cards.length === 0) return null
   // abilities come out of their source; spells that were not in my hand come from the opponent's
-  const origin = (card: Card) =>
-    card.isAbility && card.sourceCard && wasVisible(card.sourceCard.id)
-      ? `[data-oid="${card.sourceCard.id}"]`
-      : playedFromHand(opponentId)
-        ? '.opp-hand'
-        : null
+  const origin = (card: Card) => {
+    if (card.isAbility && card.sourceCard && wasVisible(card.sourceCard.id)) return `[data-oid="${card.sourceCard.id}"]`
+    const caster = opponents.find((p) => playedFromHand(p.id) && (!card.controllerName || card.controllerName === p.name))
+    return caster ? `[data-hand="${caster.id}"]` : null
+  }
   return (
     <div className="stack-zone" style={{ ['--n' as string]: cards.length }} data-stack-size={cards.length}>
       <div className="stack-box">
@@ -211,8 +210,8 @@ function Preview() {
 }
 
 /** "Krenko did 6 combat damage to bob" style notes XMage keeps on commanders, as numbers per player */
-export function commanderDamage(game: GameView): { commander: string; player: string; damage: number }[] {
-  const out = new Map<string, { commander: string; player: string; damage: number }>()
+export function commanderDamage(game: GameView): { id: string; commander: string; player: string; damage: number }[] {
+  const out = new Map<string, { id: string; commander: string; player: string; damage: number }>()
   for (const owner of game.players) {
     const commanders = [...owner.commandZone, ...owner.battlefield].filter((c) => c.commandKind === 'commander' || c.icons?.some((i) => i.type === 'COMMANDER'))
     for (const card of commanders) {
@@ -223,7 +222,7 @@ export function commanderDamage(game: GameView): { commander: string; player: st
           const player = m[2].trim()
           const key = `${card.id}:${player}`
           const damage = Number(m[1])
-          if (damage > (out.get(key)?.damage ?? 0)) out.set(key, { commander: card.name, player, damage })
+          if (damage > (out.get(key)?.damage ?? 0)) out.set(key, { id: card.id, commander: card.name, player, damage })
         }
       }
     }
@@ -301,10 +300,12 @@ export function GameScreen() {
   }
 
   const me: Player = game.players.find((p) => p.id === game.myPlayerId) ?? game.players[0]
-  const opponent: Player = game.players.find((p) => p.id !== me.id) ?? me
+  const opponents = game.players.filter((p) => p.id !== me.id)
+  const pod = opponents.length > 1
+  const panel = (p: Player) => <PlayerPanel player={p} game={game} mine={false} onShowZone={(title, z) => setZone({ title, playerId: p.id, zone: z })} />
 
   // battlefield cards are as big as the height allows, and shrink when a row would not fit the width
-  const units = Math.max(1, ...game.players.map((p) => battlefieldUnits(p, game)))
+  const units = Math.max(1, ...(pod ? [me] : game.players).map((p) => battlefieldUnits(p, game)))
   const cardHeight = Math.min(size.height * 0.14, size.width * 0.104, ((size.tableWidth - 32) / units) * 1.4) * prefs.cardScale
 
   const zoneCards = zone ? (game.players.find((p) => p.id === zone.playerId)?.[zone.zone] ?? []) : []
@@ -315,13 +316,29 @@ export function GameScreen() {
     <InteractionContext.Provider value={interaction}>
       <LayoutGroup>
         <div className={`game ${showLog ? '' : 'log-hidden'}`}>
-          <div className="table" ref={table} style={{ ['--bf-ch' as string]: `${Math.max(40, cardHeight)}px` }}>
-            <div className="strip top">
-              <PlayerPanel player={opponent} game={game} mine={false} onShowZone={(title, z) => setZone({ title, playerId: opponent.id, zone: z })} />
-              <OpponentHand count={opponent.handCount} playerId={opponent.id} />
-            </div>
-
-            <Battlefield player={opponent} game={game} mine={false} />
+          <div className={pod ? 'table pod' : 'table'} ref={table} style={{ ['--bf-ch' as string]: `${Math.max(40, cardHeight)}px` }}>
+            {pod ? (
+              <div className="pod-opponents" aria-label="Opponents">
+                {opponents.map((p) => {
+                  const width = Math.max(320, size.tableWidth / opponents.length)
+                  const height = Math.min(size.height * 0.115, ((width - 32) / Math.max(1, battlefieldUnits(p, game))) * 1.4)
+                  return (
+                    <section className="pod-seat" aria-label={p.name} key={p.id} style={{ ['--bf-ch' as string]: `${Math.max(40, height * prefs.cardScale)}px` }}>
+                      {panel(p)}
+                      <Battlefield player={p} game={game} mine={false} />
+                    </section>
+                  )
+                })}
+              </div>
+            ) : opponents[0] && (
+              <>
+                <div className="strip top">
+                  {panel(opponents[0])}
+                  <OpponentHand count={opponents[0].handCount} playerId={opponents[0].id} />
+                </div>
+                <Battlefield player={opponents[0]} game={game} mine={false} />
+              </>
+            )}
             <PhaseTrack game={game} onOpenStops={() => setSettings(true)}>
               {cycle && (
                 <span className={`day-night ${cycle}`} data-day-night={cycle} title={`It is ${cycle}`}>
@@ -329,7 +346,7 @@ export function GameScreen() {
                 </span>
               )}
               {damage.map((d) => (
-                <span key={d.commander + d.player} className="commander-damage" data-commander-damage={d.damage} title={`Combat damage dealt by ${d.commander} to ${d.player} (21 is lethal)`}>
+                <span key={d.id + d.player} className="commander-damage" data-commander-damage={d.damage} title={`Combat damage dealt by ${d.commander} to ${d.player} (21 is lethal)`}>
                   {d.commander.split(',')[0]} → {d.player}: {d.damage}/21
                 </span>
               ))}
@@ -342,7 +359,7 @@ export function GameScreen() {
               <PromptBar prompt={prompt} game={game} onSettings={() => setSettings(true)} onHints={() => setHints((v) => !v)} />
             </div>
 
-            <Stack cards={game.stack} opponentId={opponent.id} />
+            <Stack cards={game.stack} opponents={opponents} />
             <Tray game={game} />
             <Preview />
             <Effects game={game} />

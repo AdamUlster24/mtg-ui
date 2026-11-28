@@ -178,11 +178,11 @@ function destination(id: string, el: HTMLElement, next: GameView, before: Map<st
     return document.querySelector('.zone-chips')
   }
   // back to a hand or a library: only the counts tell which
-  const mine = !el.closest('.theirs') && !el.closest('.top')
-  const owner = next.players.find((p) => (p.id === next.myPlayerId) === mine)
+  const seatId = el.closest<HTMLElement>('[data-seat-id]')?.dataset.seatId ?? next.myPlayerId
+  const owner = next.players.find((p) => p.id === seatId)
   const old = owner && before.get(owner.id)
   if (!owner || !old) return null
-  if (owner.handCount > old.handCount) return document.querySelector(mine ? '.hand' : '.opp-hand')
+  if (owner.handCount > old.handCount) return document.querySelector(seatId === next.myPlayerId ? '.hand' : `[data-hand="${seatId}"]`)
   if (owner.libraryCount > old.libraryCount) return document.querySelector(`[data-pile="library-${owner.id}"]`)
   return null
 }

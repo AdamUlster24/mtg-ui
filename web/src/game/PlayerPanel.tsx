@@ -91,12 +91,12 @@ export function PlayerPanel({ player, game, mine, onShowZone }: Props) {
   const top = player.topCard
   // like the Swing client: how many card types the graveyard holds (delirium, Tarmogoyf)
   const cardTypes = new Set(player.graveyard.flatMap((c) => c.types)).size
-  const pileOrigin = (pid: string) => (playedFromHand(pid) ? (mine ? '.hand' : '.opp-hand') : tookFromLibrary(pid) ? `[data-pile="library-${pid}"]` : null)
+  const pileOrigin = (pid: string) => (playedFromHand(pid) ? (mine ? '.hand' : `[data-hand="${pid}"]`) : tookFromLibrary(pid) ? `[data-pile="library-${pid}"]` : null)
   const commanders = player.commandZone.filter((c) => c.commandKind === 'commander' || !c.commandKind)
   const objects = player.commandZone.filter((c) => c.commandKind && c.commandKind !== 'commander')
 
   return (
-    <div className={`player-panel ${mine ? 'mine' : 'theirs'} ${player.active ? 'is-active' : ''}`} data-player={player.name}>
+    <div className={`player-panel ${mine ? 'mine' : 'theirs'} ${player.active ? 'is-active' : ''}`} data-player={player.name} data-seat-id={player.id}>
       <button
         className={`life-orb ${state ? `mark-${state}` : ''} ${player.hasPriority ? 'has-priority' : ''} ${active && state ? 'clickable' : ''} ${lastChange && lastChange.delta < 0 ? 'was-hit' : ''}`}
         data-oid={player.id}
@@ -119,7 +119,7 @@ export function PlayerPanel({ player, game, mine, onShowZone }: Props) {
           {player.hasLeft && <span className="turn-tag left">left</span>}
           {game.priorityTime > 0 && <Clock player={player} />}
         </div>
-        <div className="hand-count" title="Cards in hand">
+        <div className="hand-count" data-hand={!mine && game.players.length > 2 ? player.id : undefined} title="Cards in hand">
           {player.handCount} in hand
           {(player.winsNeeded ?? 1) > 1 && (
             <span className="match-score" title="Games won in this match">

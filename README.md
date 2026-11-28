@@ -1,8 +1,7 @@
 # mtg-ui
 
-A browser client for [XMage](https://github.com/magefree/mage), built for two people playing 1v1 Commander
-online. XMage's server, rules engine and card implementations are used unmodified; this repo replaces only
-the Swing client.
+Play Commander online with a friend, head-to-head or with two XMage bots. This browser client uses
+[XMage](https://github.com/magefree/mage) for the server, rules engine and cards.
 
 ![A two-player Commander game in the browser: both battlefields, the hand, the phase bar, the prompt and the game log](docs/captures/layout/1600x900-15-permanents.jpg)
 
@@ -105,10 +104,17 @@ Only the host runs anything; the friend opens the link, enters the password and 
 
 ### Tables
 
-Every table is a standard two-player Commander game: 40 life, seven cards, the normal mulligan, the
-Commander banlist, no clock, a single game. There is nothing to set up.
+The lobby defaults to a two-player Commander duel. For a four-player free-for-all, the host selects
+**Commander · 2 players + 2 bots** under **Table format** before creating the table. Both humans bring their own decks.
+Under **Computer 1** and **Computer 2**, either person can click **Add deck**, paste a Commander list,
+and submit it. The other person reviews the full list and clicks **Approve deck**. One person can
+submit both lists, or each can submit one. Editing and resubmitting a deck requires a fresh approval.
+After both lists are approved the host clicks **Start game**. XMage’s MAD bots play the approved decks.
 
-Who starts is decided by a roll: each player rolls a d20 (again on a tie) and the higher roll takes the
+Both formats use the Commander banlist, 40 starting life, seven cards, and a single game with no clock.
+The pod uses XMage’s multiplayer starting-player choice.
+
+In a duel, who starts is decided by a roll: each player rolls a d20 (again on a tie) and the higher roll takes the
 first turn. Both rolls are shown and stay in the log. (XMage itself picks a player at random and lets that
 player choose; the gateway answers that question with the roll. In test mode the choice is left open.)
 
@@ -293,7 +299,7 @@ Left out on purpose; these are the "out of scope" rows of [docs/parity.md](docs/
 - drafts
 - sealed
 - tournaments
-- more than two players
+- more than two human seats
 - replays
 - spectating
 - deck editor (decks are pasted as lists)

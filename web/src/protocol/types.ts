@@ -244,7 +244,16 @@ export interface Prompt {
   data: PromptData
 }
 
+export interface BotDeck {
+  revision: number
+  list: string
+  commanders: string
+  author?: string | null
+  reviewer?: string | null
+}
+
 export interface TableInfo {
+  botDecks?: BotDeck[]
   id: string
   name?: string
   controllerName?: string

@@ -87,7 +87,7 @@ export function PromptBar({ prompt, game, onSettings, onHints }: Props) {
   const hint = prompt ? plain(text(prompt.data.options?.hintText)) : ''
   // XMage only takes back mana you tapped while holding priority; a spell being paid for is cancelled instead
   const self = game.players.find((p) => p.id === game.myPlayerId)
-  const opponent = game.players.find((p) => p.id !== game.myPlayerId)
+  const opponents = game.players.filter((p) => p.id !== game.myPlayerId && p.human !== false && !p.hasLeft)
   const canUndo = prompt?.method === 'GAME_SELECT' && game.stack.length === 0 && (self?.undoSteps ?? 0) > 0
   const passing = self ? passingMode(self) : null
   // yes/no questions that belong to an ability can be answered once and for all
@@ -229,7 +229,7 @@ export function PromptBar({ prompt, game, onSettings, onHints }: Props) {
             {item('Settings and stops…', onSettings)}
             {item('Hints…', onHints)}
             {item('Look at my sideboard', () => self && store.action('VIEW_SIDEBOARD', self.id))}
-            {opponent && item(`Ask to see ${opponent.name}'s hand`, () => store.action('REQUEST_PERMISSION_TO_SEE_HAND_CARDS', opponent.id))}
+            {opponents.map((opponent) => item(`Ask to see ${opponent.name}'s hand`, () => store.action('REQUEST_PERMISSION_TO_SEE_HAND_CARDS', opponent.id)))}
             {item('Stop showing my hand to others', () => store.action('REVOKE_PERMISSIONS_TO_SEE_HAND_CARDS'))}
             {item('Record or stop a macro', () => store.action('TOGGLE_RECORD_MACRO'), 'F8')}
             {store.testMode && item('Test mode: run commands', () => void store.request('cheat').catch((e: Error) => store.notify('Test mode', e.message)))}
